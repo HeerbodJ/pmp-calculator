@@ -28,7 +28,7 @@ def download_and_extract_data():
         file_id = '1r9mZGQcSGZ_iCdrV3tAbDdOY_Hueej5t'
         output_zip = 'pmp_data.zip'
         
-        gdown.download(id=file_id, output=output_zip, quiet=False, fuzzy=True)
+        gdown.download(url=f"https://drive.google.com/uc?id={file_id}", output=output_zip, quiet=False)
         
         with zipfile.ZipFile(output_zip, 'r') as zip_ref:
             zip_ref.extractall(data_dir)
