@@ -248,32 +248,306 @@ def create_csv(pmp_dict):
     df = pd.DataFrame(list(pmp_dict.items()), columns=['Duration', 'Depth (mm)'])
     return df.to_csv(index=False).encode('utf-8')
 
+def _render_pmp_chart_png(pmp_dict, tool):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    durations = [float(str(k).replace(" Hours", "").strip()) for k in pmp_dict.keys()]
+    depths = [float(v) for v in pmp_dict.values()]
+    intensities = [d / h if h > 0 else 0.0 for d, h in zip(depths, durations)]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.2, 3.4), dpi=220)
+    fig.patch.set_facecolor("white")
+
+    # Left: Depth-Duration Curve
+    ax1.plot(durations, depths, marker="o", color="#b91c1c", linewidth=2.2, markersize=6)
+    for x, y in zip(durations, depths):
+        ax1.annotate(f"{y:.1f}", (x, y), textcoords="offset points", xytext=(0, 7),
+                     ha="center", fontsize=7.5, fontweight="bold", color="#1e293b")
+    ax1.set_title("PMP Depth-Duration Curve", fontsize=9.5, fontweight="bold", color="#0f172a", pad=10)
+    ax1.set_xlabel("Duration (hours)", fontsize=8.5, color="#334155")
+    ax1.set_ylabel("PMP Depth (mm)", fontsize=8.5, color="#334155")
+    ax1.set_ylim(0, max(depths) * 1.18 if depths else 100)
+    ax1.grid(True, linestyle="--", alpha=0.45, color="#cbd5e1")
+    ax1.tick_params(labelsize=8)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    # Right: Mean Rainfall Intensity
+    bars = ax2.bar([f"{h:g}h" for h in durations], intensities, color="#1d4ed8", width=0.52, alpha=0.9)
+    for bar, val in zip(bars, intensities):
+        ax2.annotate(f"{val:.1f}", (bar.get_x() + bar.get_width() / 2, val),
+                     textcoords="offset points", xytext=(0, 5),
+                     ha="center", fontsize=7.5, fontweight="bold", color="#1e293b")
+    ax2.set_title("Mean PMP Rainfall Intensity", fontsize=9.5, fontweight="bold", color="#0f172a", pad=10)
+    ax2.set_xlabel("Duration", fontsize=8.5, color="#334155")
+    ax2.set_ylabel("Mean Intensity (mm/h)", fontsize=8.5, color="#334155")
+    ax2.set_ylim(0, max(intensities) * 1.18 if intensities else 10)
+    ax2.grid(True, axis="y", linestyle="--", alpha=0.45, color="#cbd5e1")
+    ax2.tick_params(labelsize=8)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+
+    plt.tight_layout(pad=1.4)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=220)
+    plt.close(fig)
+    buf.seek(0)
+    return buf
+
+
+def _render_catchment_snapshot_png(catchment_gdf, cid):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from shapely.geometry import box
+
+    gdf_wgs = catchment_gdf.to_crs(epsg=4326)
+    minx, miny, maxx, maxy = gdf_wgs.total_bounds
+    cent = gdf_wgs.geometry.iloc[0].centroid
+
+    fig, (ax_detail, ax_ctx) = plt.subplots(
+        1, 2, figsize=(9.2, 3.3), dpi=220, gridspec_kw={"width_ratios": [1.45, 1.0]}
+    )
+    fig.patch.set_facecolor("white")
+
+    # Left: Detailed Catchment Footprint
+    gdf_wgs.plot(ax=ax_detail, facecolor="#fca5a5", edgecolor="#b91c1c", linewidth=1.8, alpha=0.75)
+    ax_detail.plot(cent.x, cent.y, marker="+", markersize=9, markeredgewidth=1.6, color="#0f172a", label="Centroid")
+
+    dx = max((maxx - minx) * 0.22, 0.004)
+    dy = max((maxy - miny) * 0.22, 0.004)
+    ax_detail.set_xlim(minx - dx, maxx + dx)
+    ax_detail.set_ylim(miny - dy, maxy + dy)
+    ax_detail.set_title(f"Catchment Boundary Footprint (ID: {cid})", fontsize=9.5, fontweight="bold", color="#0f172a", pad=8)
+    ax_detail.set_xlabel("Longitude (deg E)", fontsize=8, color="#334155")
+    ax_detail.set_ylabel("Latitude (deg N)", fontsize=8, color="#334155")
+    ax_detail.grid(True, linestyle=":", alpha=0.55, color="#94a3b8")
+    ax_detail.tick_params(labelsize=7.5)
+    ax_detail.legend(loc="upper right", fontsize=7.5, frameon=True)
+
+    # Right: Regional Context Locator (Master PMP Zones / Australia)
+    plotted_bg = False
+    if MASTER_PMP_ZONES_SHP and Path(MASTER_PMP_ZONES_SHP).exists():
+        try:
+            zones = gpd.read_file(MASTER_PMP_ZONES_SHP)
+            if zones.crs is None:
+                zones.set_crs(epsg=4283, inplace=True)
+            zones = zones.to_crs(epsg=4326)
+            zones.plot(ax=ax_ctx, facecolor="#f1f5f9", edgecolor="#64748b", linewidth=0.5)
+            plotted_bg = True
+        except Exception:
+            plotted_bg = False
+
+    if not plotted_bg:
+        aus_box = gpd.GeoSeries([box(112.0, -44.0, 154.0, -10.0)], crs="EPSG:4326")
+        aus_box.plot(ax=ax_ctx, facecolor="#f1f5f9", edgecolor="#64748b", linewidth=0.8)
+
+    ax_ctx.scatter([cent.x], [cent.y], color="#dc2626", s=55, zorder=5, edgecolor="white", linewidth=0.8)
+    ax_ctx.annotate(
+        f"{cent.y:.4f}, {cent.x:.4f}",
+        (cent.x, cent.y),
+        textcoords="offset points",
+        xytext=(6, 6),
+        fontsize=7.5,
+        fontweight="bold",
+        color="#991b1b",
+        bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="#fca5a5", alpha=0.9),
+    )
+    ax_ctx.set_xlim(111.5, 155.0)
+    ax_ctx.set_ylim(-44.5, -9.5)
+    ax_ctx.set_title("Regional Context & BoM PMP Zones", fontsize=9.5, fontweight="bold", color="#0f172a", pad=8)
+    ax_ctx.set_xlabel("Longitude", fontsize=8, color="#334155")
+    ax_ctx.set_ylabel("Latitude", fontsize=8, color="#334155")
+    ax_ctx.grid(True, linestyle=":", alpha=0.45, color="#cbd5e1")
+    ax_ctx.tick_params(labelsize=7.5)
+
+    plt.tight_layout(pad=1.3)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=220)
+    plt.close(fig)
+    buf.seek(0)
+    return buf
+
+
 def create_geojson(catchment_gdf, metadata_dict, pmp_dict):
-    gdf = catchment_gdf.copy()
+    from datetime import datetime, timezone
+    from shapely.geometry import Polygon
+
+    gdf = catchment_gdf.to_crs(epsg=4326).copy()
+
+    # Clean whitespace-only strings and drop null-only internal Geofabric clutter fields
+    drop_if_empty = {"Symbol", "TextNote", "NetNodeID", "NextDownID", "SrcType"}
+    for col in list(gdf.columns):
+        if col == gdf.geometry.name:
+            continue
+        if gdf[col].dtype == "object":
+            gdf[col] = gdf[col].apply(lambda x: x.strip() if isinstance(x, str) else x)
+            gdf[col] = gdf[col].replace({"": None})
+        if col in drop_if_empty and gdf[col].isna().all():
+            gdf.drop(columns=[col], inplace=True)
+
+    # Flatten single-part MultiPolygon to Polygon for broader hydrological GIS tool compatibility
+    def _simplify_geom(geom):
+        if geom is not None and geom.geom_type == "MultiPolygon" and len(geom.geoms) == 1:
+            return Polygon(geom.geoms[0])
+        return geom
+
+    gdf.geometry = gdf.geometry.apply(_simplify_geom)
+
+    # Append PMP calculation metadata and explicit units
     for key, val in metadata_dict.items():
         gdf[key] = val
+    gdf["PMP_Units"] = "mm"
+    gdf["CRS_Note"] = "WGS84 (EPSG:4326); area computed in GDA94 Albers (EPSG:3577)"
+    gdf["Generated_UTC"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     for dur, depth in pmp_dict.items():
         col_name = f"PMP_{dur.replace(' ', '')}"
         gdf[col_name] = depth
-    return gdf.to_json()
 
-def create_pdf(cid, tool, metadata, pmp_dict):
-    pdf = FPDF()
+    return gdf.to_json(show_bbox=True, drop_id=False)
+
+
+def create_pdf(cid, tool, metadata, pmp_dict, catchment_gdf=None):
+    from datetime import datetime
+
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=14)
     pdf.add_page()
-    pdf.set_font("helvetica", size=16, style="B")
-    pdf.cell(0, 10, text="BoM PMP Calculation Report", new_x="LMARGIN", new_y="NEXT", align='C')
-    pdf.cell(0, 10, text="", new_x="LMARGIN", new_y="NEXT") 
-    pdf.set_font("helvetica", size=12)
-    pdf.cell(0, 10, text=f"Catchment ID / File: {cid}", new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(0, 10, text=f"Calculation Method: {tool}", new_x="LMARGIN", new_y="NEXT")
+
+    # Header Banner
+    pdf.set_fill_color(15, 41, 66)  # Deep Navy
+    pdf.rect(10, 10, 190, 22, style="F")
+    pdf.set_xy(14, 13)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("helvetica", style="B", size=15)
+    pdf.cell(0, 7, text="Australian Design Rainfall & PMP Technical Report", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_x(14)
+    pdf.set_font("helvetica", size=9.5)
+    pdf.set_text_color(203, 213, 225)
+    pdf.cell(
+        0,
+        6,
+        text=f"Method: {tool}   |   Catchment ID / File: {cid}   |   Generated: {datetime.now().strftime('%d %b %Y %H:%M')}",
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+
+    pdf.set_y(36)
+    pdf.set_text_color(15, 23, 42)
+
+    # Section 1: Catchment & Calculation Parameters Table
+    pdf.set_font("helvetica", style="B", size=11)
+    pdf.cell(0, 7, text="1. Catchment & Hydrological Parameters", new_x="LMARGIN", new_y="NEXT")
+
+    param_rows = [("Catchment ID / Source", str(cid)), ("Calculation Method", str(tool))]
     for key, val in metadata.items():
-        pdf.cell(0, 10, text=f"{key}: {val}", new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(0, 10, text="", new_x="LMARGIN", new_y="NEXT") 
-    pdf.set_font("helvetica", size=12, style="B")
-    pdf.cell(0, 10, text="Final PMP Depths:", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("helvetica", size=12)
-    for dur, depth in pmp_dict.items():
-        pdf.cell(0, 8, text=f"  - {dur}: {depth} mm", new_x="LMARGIN", new_y="NEXT")
+        param_rows.append((str(key), str(val)))
+
+    if catchment_gdf is not None and not catchment_gdf.empty:
+        gdf_wgs = catchment_gdf.to_crs(epsg=4326)
+        cent = gdf_wgs.geometry.iloc[0].centroid
+        minx, miny, maxx, maxy = gdf_wgs.total_bounds
+        param_rows.append(("Centroid (Lat, Lon)", f"{cent.y:.5f}, {cent.x:.5f}"))
+        param_rows.append(("Bounding Box (W, S, E, N)", f"{minx:.4f}, {miny:.4f}, {maxx:.4f}, {maxy:.4f}"))
+        for gf_col in ["NCB_ID", "ConCatID", "SegNoLink", "FSource", "FeatRel", "PlanAcc"]:
+            if gf_col in gdf_wgs.columns and pd.notna(gdf_wgs[gf_col].iloc[0]):
+                param_rows.append((f"Geofabric {gf_col}", str(gdf_wgs[gf_col].iloc[0])))
+
+    # Render parameters in a compact 2-column key-value grid (4 columns across 190mm)
+    col_w = [48, 47, 48, 47]
+    pdf.set_font("helvetica", size=8.5)
+    for i in range(0, len(param_rows), 2):
+        left_k, left_v = param_rows[i]
+        right_k, right_v = param_rows[i + 1] if i + 1 < len(param_rows) else ("", "")
+
+        pdf.set_fill_color(241, 245, 249)
+        pdf.set_font("helvetica", style="B", size=8.5)
+        pdf.cell(col_w[0], 6.5, text=f" {left_k}", border=1, fill=True)
+        pdf.set_font("helvetica", size=8.5)
+        pdf.cell(col_w[1], 6.5, text=f" {left_v[:28]}", border=1, fill=False)
+
+        if right_k:
+            pdf.set_font("helvetica", style="B", size=8.5)
+            pdf.cell(col_w[2], 6.5, text=f" {right_k}", border=1, fill=True)
+            pdf.set_font("helvetica", size=8.5)
+            pdf.cell(col_w[3], 6.5, text=f" {right_v[:28]}", border=1, fill=False)
+        else:
+            pdf.cell(col_w[2] + col_w[3], 6.5, text="", border=1)
+        pdf.ln()
+
+    pdf.ln(3)
+
+    # Section 2: Final PMP Depths, Mean Intensity & Incremental Table
+    pdf.set_font("helvetica", style="B", size=11)
+    pdf.cell(0, 7, text="2. Design PMP Depths & Rainfall Intensities", new_x="LMARGIN", new_y="NEXT")
+
+    headers = ["Duration", "Duration (hrs)", "Total PMP Depth (mm)", "Mean Intensity (mm/h)", "Incremental Depth (mm)"]
+    widths = [38, 32, 42, 40, 38]
+
+    pdf.set_fill_color(30, 58, 95)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("helvetica", style="B", size=8.5)
+    for h, w in zip(headers, widths):
+        pdf.cell(w, 7, text=h, border=1, align="C", fill=True)
+    pdf.ln()
+
+    pdf.set_text_color(15, 23, 42)
+    pdf.set_font("helvetica", size=8.5)
+    prev_depth = 0.0
+    for idx, (dur, depth) in enumerate(pmp_dict.items()):
+        hrs = float(str(dur).replace(" Hours", "").strip())
+        depth_val = float(depth)
+        intensity = depth_val / hrs if hrs > 0 else 0.0
+        inc_depth = depth_val - prev_depth
+        prev_depth = depth_val
+
+        fill = idx % 2 == 1
+        pdf.set_fill_color(248, 250, 252)
+        row_vals = [str(dur), f"{hrs:g}", f"{depth_val:.1f}", f"{intensity:.2f}", f"+{inc_depth:.1f}"]
+        for val, w in zip(row_vals, widths):
+            pdf.cell(w, 6.2, text=val, border=1, align="C", fill=fill)
+        pdf.ln()
+
+    pdf.ln(3)
+
+    # Section 3: Depth-Duration & Intensity Charts
+    pdf.set_font("helvetica", style="B", size=11)
+    pdf.cell(0, 7, text="3. PMP Depth-Duration & Intensity Curves", new_x="LMARGIN", new_y="NEXT")
+    try:
+        chart_buf = _render_pmp_chart_png(pmp_dict, tool)
+        pdf.image(chart_buf, x=10, w=190)
+    except Exception as e:
+        pdf.set_font("helvetica", style="I", size=8.5)
+        pdf.cell(0, 6, text=f"[Chart unavailable: {e}]", new_x="LMARGIN", new_y="NEXT")
+
+    # Section 4: Catchment Spatial Footprint & Regional Context
+    if catchment_gdf is not None and not catchment_gdf.empty:
+        if pdf.get_y() > 205:
+            pdf.add_page()
+        else:
+            pdf.ln(2)
+        pdf.set_font("helvetica", style="B", size=11)
+        pdf.cell(0, 7, text="4. Catchment Boundary & Regional Location Snapshot", new_x="LMARGIN", new_y="NEXT")
+        try:
+            map_buf = _render_catchment_snapshot_png(catchment_gdf, cid)
+            pdf.image(map_buf, x=10, w=190)
+        except Exception as e:
+            pdf.set_font("helvetica", style="I", size=8.5)
+            pdf.cell(0, 6, text=f"[Map snapshot unavailable: {e}]", new_x="LMARGIN", new_y="NEXT")
+
+    # Footer Note
+    pdf.ln(2)
+    pdf.set_font("helvetica", style="I", size=7.5)
+    pdf.set_text_color(100, 116, 139)
+    pdf.multi_cell(
+        0,
+        4,
+        text="Note: Probable Maximum Precipitation (PMP) estimates derived using Australian Bureau of Meteorology GSAM / GTSMR / GSDM procedures. Catchment area computed in GDA94 Australian Albers (EPSG:3577).",
+    )
+
     return bytes(pdf.output())
 
 def create_swmm_timeseries(cid, tool, pmp_dict):
@@ -632,7 +906,7 @@ if "PMP" in app_mode:
             geojson_data = create_geojson(results['Catchment_Geo'], meta_dict, results['PMP (mm)'])
             col_gis.download_button("Download GIS", data=geojson_data, file_name=f"Catchment_{cid}.geojson", mime="application/geo+json", key="long_gis")
             
-            pdf_data = create_pdf(cid, "Long-Duration PMP (GSAM / GTSMR)", meta_dict, results['PMP (mm)'])
+            pdf_data = create_pdf(cid, "Long-Duration PMP (GSAM / GTSMR)", meta_dict, results['PMP (mm)'], catchment_gdf=results['Catchment_Geo'])
             col_pdf.download_button("Download PDF", data=pdf_data, file_name=f"PMP_Report_{cid}.pdf", mime="application/pdf", key="long_pdf")
             
             swmm_data = create_swmm_timeseries(cid, "Long-Duration PMP (GSAM / GTSMR)", results['PMP (mm)'])
@@ -750,7 +1024,7 @@ if "PMP" in app_mode:
             geojson_data = create_geojson(res["catchment"], meta_dict, final_gsdm)
             col_gis.download_button("Download GIS", data=geojson_data, file_name=f"Catchment_{cid}.geojson", mime="application/geo+json", key="gsdm_gis")
             
-            pdf_data = create_pdf(cid, "Short-Duration PMP (GSDM)", meta_dict, final_gsdm)
+            pdf_data = create_pdf(cid, "Short-Duration PMP (GSDM)", meta_dict, final_gsdm, catchment_gdf=res["catchment"])
             col_pdf.download_button("Download PDF", data=pdf_data, file_name=f"GSDM_Report_{cid}.pdf", mime="application/pdf", key="gsdm_pdf")
             
             swmm_data = create_swmm_timeseries(cid, "Short-Duration PMP (GSDM)", final_gsdm)
@@ -907,3 +1181,21 @@ elif "IFD" in app_mode:
                 
             st.plotly_chart(fig, use_container_width=True, key="ifd_final_plot")
                 
+
+requirements
+streamlit
+geopandas
+rasterio
+pandas
+scipy
+requests
+gdown
+xlrd
+openpyxl
+pyogrio
+fpdf2
+plotly
+folium
+streamlit-folium
+lxml
+matplotlib
