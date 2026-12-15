@@ -1180,22 +1180,4 @@ elif "IFD" in app_mode:
                 fig.update_layout(xaxis_type='log')
                 
             st.plotly_chart(fig, use_container_width=True, key="ifd_final_plot")
-                
-
-requirements
-streamlit
-geopandas
-rasterio
-pandas
-scipy
-requests
-gdown
-xlrd
-openpyxl
-pyogrio
-fpdf2
-plotly
-folium
-streamlit-folium
-lxml
-matplotlib
+            
